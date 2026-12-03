@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Win32 API 레퍼런스 | 노도연</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="inner">
+    <a class="brand" href="../">노도연</a>
+    <nav>
+      <a href="../c/">C</a>
+      <a href="./" aria-current="page">Win32</a>
+      <a href="../html/">HTML</a>
+      <a href="../css/">CSS</a>
+      <a href="../javascript/">JavaScript</a>
+      <a href="../java/">Java</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <h1>Win32 API 레퍼런스</h1>
+  <p class="lead">열처리 장비 HMI를 만들며 써 본 Win32 API를 정리합니다.</p>
+  <ul class="toc">
+    <li><a href="#loop">메시지 루프</a></li>
+    <li><a href="#gdi">GDI 리소스</a></li>
+    <li><a href="#dbuf">더블 버퍼링</a></li>
+    <li><a href="#timer">SetTimer / KillTimer</a></li>
+    <li><a href="#tick">GetTickCount</a></li>
+    <li><a href="#button">버튼과 WM_COMMAND</a></li>
+    <li><a href="#enable">EnableWindow</a></li>
+    <li><a href="#combo">ComboBox</a></li>
+    <li><a href="#sound">MessageBeep / Beep</a></li>
+    <li><a href="#unicode">MessageBoxW와 유니코드</a></li>
+  </ul>
+
+  <section class="entry" id="loop">
+    <h2>메시지 루프</h2>
+    <div class="sig">BOOL GetMessage(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax);</div>
+    <p>Win32 프로그램은 <code>WinMain</code>에서 윈도우를 만든 뒤, 메시지를 꺼내 <code>WndProc</code>로 보내는 루프를 돕니다. 키 입력, 타이머, 버튼 클릭이 모두 메시지로 들어옵니다.</p>
+<pre><code>MSG msg;
+while (GetMessage(&amp;msg, NULL, 0, 0))
+{
+    TranslateMessage(&amp;msg);
+    DispatchMessage(&amp;msg);   // → WndProc
+}</code></pre>
+    <p>상태 흐름은 <code>WM_CREATE</code>(초기화) → <code>WM_PAINT</code>(그리기) → <code>WM_TIMER</code>(주기 갱신) → <code>WM_DESTROY</code>(정리) 순으로 생각하면 쉽습니다.</p>
+  </section>
+
+  <section class="entry" id="gdi">
+    <h2>GDI 리소스 패턴</h2>
+    <div class="sig">만들기(Create) → 선택(Select) → 사용 → 되돌리기(Restore) → 삭제(Delete)</div>
+<pre><code>HBRUSH hBrush = CreateSolidBrush(RGB(255, 0, 0));
+HBRUSH hOld   = (HBRUSH)SelectObject(hdc, hBrush);
+/* ... 그리기 ... */
+SelectObject(hdc, hOld);
+DeleteObject(hBrush);</code></pre>
+    <div class="warn">만든 GDI 객체를 지우지 않으면 핸들이 누수됩니다. 매 화면 갱신마다 만들 때는 특히 주의합니다.</div>
+  </section>
+
+  <section class="entry" id="dbuf">
+    <h2>더블 버퍼링</h2>
+    <div class="sig">CreateCompatibleDC / CreateCompatibleBitmap / BitBlt</div>
+    <p>메모리 DC에 먼저 다 그린 뒤 화면에 한 번에 복사해서 깜빡임을 막습니다. 배경 지우기 메시지는 직접 처리하므로 <code>WM_ERASEBKGND</code>에서 1을 반환합니다.</p>
+<pre><code>case WM_ERASEBKGND:
+    return 1;   // 배경을 지우지 않음 (깜빡임 방지)</code></pre>
+  </section>
+
+  <section class="entry" id="timer">
+    <h2>SetTimer / KillTimer</h2>
+    <div class="sig">UINT_PTR SetTimer(HWND hWnd, UINT_PTR nIDEvent, UINT uElapse, TIMERPROC lpTimerFunc);
+BOOL     KillTimer(HWND hWnd, UINT_PTR uIDEvent);</div>
+    <p><code>lpTimerFunc</code>이 NULL이면 <code>WM_TIMER</code> 메시지로 전달됩니다. 여러 타이머는 ID로 구분합니다.</p>
+<pre><code>#define TIMER_ID_UPDATE  1
+#define TIMER_ID_LOG     2
+
+SetTimer(hWnd, TIMER_ID_UPDATE, 500, NULL);   // 0.5초마다 화면 갱신
+SetTimer(hWnd, TIMER_ID_LOG, 1000, NULL);     // 1초마다 로깅
+
+case WM_TIMER:
+    switch (wParam) {
+        case TIMER_ID_UPDATE: InvalidateRect(hWnd, NULL, FALSE); break;
+        case TIMER_ID_LOG:    /* 로깅 */ break;
+    }
+    return 0;</code></pre>
+    <div class="warn"><code>WM_DESTROY</code>에서 반드시 <code>KillTimer</code>를 호출합니다.</div>
+  </section>
+
+  <section class="entry" id="tick">
+    <h2>GetTickCount</h2>
+    <div class="sig">DWORD GetTickCount(void);   // 시스템 시작 후 경과 시간(ms)</div>
+<pre><code>DWORD dwElapsed = GetTickCount() - g_dwStartTime;
+int nTotalSec = dwElapsed / 1000;
+int nHour = nTotalSec / 3600;
+int nMin  = (nTotalSec % 3600) / 60;
+int nSec  = nTotalSec % 60;</code></pre>
+  </section>
+
+  <section class="entry" id="button">
+    <h2>버튼과 WM_COMMAND</h2>
+    <div class="sig">HWND CreateWindow("BUTTON", 텍스트, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                x, y, w, h, hWndParent, (HMENU)컨트롤ID, hInstance, NULL);</div>
+    <p>버튼은 부모 윈도우 위의 자식 윈도우입니다. 클릭하면 부모에게 <code>WM_COMMAND</code>가 옵니다.</p>
+    <table>
+      <tr><th>값</th><th>내용</th></tr>
+      <tr><td><code>LOWORD(wParam)</code></td><td>컨트롤 ID</td></tr>
+      <tr><td><code>HIWORD(wParam)</code></td><td>알림 코드 (<code>BN_CLICKED</code> = 0)</td></tr>
+      <tr><td><code>lParam</code></td><td>컨트롤 핸들</td></tr>
+    </table>
+<pre><code>case WM_COMMAND:
+    if (HIWORD(wParam) == BN_CLICKED) {
+        switch (LOWORD(wParam)) {
+            case IDC_BTN_START: StartSimulation(hWnd); break;
+            case IDC_BTN_STOP:  StopSimulation(hWnd);  break;
+        }
+    }
+    break;</code></pre>
+    <div class="warn">ID는 <code>(HMENU)</code>로 캐스팅해야 하고, <code>WS_CHILD</code>를 빠뜨리면 버튼이 보이지 않습니다.</div>
+  </section>
+
+  <section class="entry" id="enable">
+    <h2>EnableWindow</h2>
+    <div class="sig">BOOL EnableWindow(HWND hWnd, BOOL bEnable);</div>
+    <p>상태에 따라 버튼을 켜고 끕니다. 상태별 활성화 규칙은 한 함수(예: <code>UpdateButtonStates</code>)에서만 결정하면 UI와 상태가 어긋나지 않습니다.</p>
+    <table>
+      <tr><th>상태</th><th>START</th><th>STOP</th><th>RESET</th></tr>
+      <tr><td>IDLE</td><td>켜짐</td><td>꺼짐</td><td>꺼짐</td></tr>
+      <tr><td>RUNNING</td><td>꺼짐</td><td>켜짐</td><td>꺼짐</td></tr>
+      <tr><td>ALARM</td><td>꺼짐</td><td>꺼짐</td><td>켜짐</td></tr>
+    </table>
+  </section>
+
+  <section class="entry" id="combo">
+    <h2>ComboBox</h2>
+    <div class="sig">CreateWindow("COMBOBOX", "", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL, ...)</div>
+    <table>
+      <tr><th>메시지</th><th>설명</th></tr>
+      <tr><td><code>CB_ADDSTRING</code></td><td>항목 추가 (반환값: 인덱스)</td></tr>
+      <tr><td><code>CB_SETCURSEL</code></td><td>선택 항목 설정</td></tr>
+      <tr><td><code>CB_GETCURSEL</code></td><td>현재 선택 인덱스 (없으면 <code>CB_ERR</code>)</td></tr>
+    </table>
+    <p>선택이 바뀌면 <code>CBN_SELCHANGE</code> 알림이 옵니다. 공정 중에는 변경을 막고 이전 선택으로 되돌리거나, 아예 <code>EnableWindow(..., FALSE)</code>로 비활성화합니다.</p>
+    <div class="note">ComboBox의 높이는 접힌 높이가 아니라 펼쳤을 때의 전체 높이입니다.</div>
+  </section>
+
+  <section class="entry" id="sound">
+    <h2>MessageBeep / Beep</h2>
+    <div class="sig">BOOL MessageBeep(UINT uType);
+BOOL Beep(DWORD dwFreq, DWORD dwDuration);</div>
+<pre><code>MessageBeep(MB_ICONWARNING);   // 시스템 경고음
+Beep(1000, 50);                // 1kHz, 50ms</code></pre>
+  </section>
+
+  <section class="entry" id="unicode">
+    <h2>MessageBoxW와 유니코드</h2>
+    <div class="sig">int MessageBoxW(HWND hWnd, LPCWSTR lpText, LPCWSTR lpCaption, UINT uType);</div>
+    <p>ANSI 설정에서 한글이 깨질 때는 W 함수와 <code>L"..."</code> 와이드 문자열을 씁니다.</p>
+<pre><code>MessageBoxW(hWnd, L"비상정지가 작동했습니다.", L"E-STOP", MB_ICONWARNING | MB_OK);</code></pre>
+    <div class="note">한 프로젝트 안에서 A 함수와 W 함수를 섞으면 문자 처리가 헷갈립니다. 문자셋 설정을 하나로 정하는 것이 좋습니다.</div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  &copy; 노도연. 학습 정리용 자료입니다.
+</footer>
+</body>
+</html>
