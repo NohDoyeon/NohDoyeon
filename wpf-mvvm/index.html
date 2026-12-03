@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>C# WPF MVVM 패턴 | 노도연</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="inner">
+    <a class="brand" href="../">노도연</a>
+    <nav>
+      <a href="../c/">C</a>
+      <a href="../win32/">Win32</a>
+      <a href="../html/">HTML</a>
+      <a href="../css/">CSS</a>
+      <a href="../javascript/">JavaScript</a>
+      <a href="../java/">Java</a>
+      <a href="./" aria-current="page">WPF MVVM</a>
+      <a href="../semiconductor/">반도체</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <h1>C# WPF MVVM 패턴</h1>
+  <p class="lead">화면, 화면용 상태, 업무 로직을 나누는 MVVM의 기본 이론과 핵심 구성 요소를 정리합니다. 장비 제어 UI에 적용하는 관점도 함께 적습니다.</p>
+  <ul class="toc">
+    <li><a href="#overview">역할과 이유</a></li>
+    <li><a href="#binding">데이터 바인딩</a></li>
+    <li><a href="#inpc">INotifyPropertyChanged</a></li>
+    <li><a href="#command">ICommand / RelayCommand</a></li>
+    <li><a href="#collection">ObservableCollection</a></li>
+    <li><a href="#template">DataTemplate · Converter</a></li>
+    <li><a href="#resource">Static / DynamicResource</a></li>
+    <li><a href="#wiring">View와 ViewModel 연결</a></li>
+    <li><a href="#threading">스레드와 UI 갱신</a></li>
+    <li><a href="#equipment">장비 UI 적용</a></li>
+    <li><a href="#example">미니 예제</a></li>
+    <li><a href="#mistakes">자주 하는 실수</a></li>
+    <li><a href="#libs">라이브러리</a></li>
+  </ul>
+
+  <section class="entry" id="overview">
+    <h2>MVVM이 필요한 이유와 세 역할</h2>
+    <div class="sig">View ⇄ ViewModel ⇄ Model   // View는 ViewModel을, ViewModel은 Model을 알지만 반대 방향은 모른다</div>
+    <p>WPF 화면 코드(code-behind)에 로직을 쌓기 시작하면 버튼을 하나 추가할 때마다 화면과 로직이 서로 얽힙니다. MVVM은 화면(View), 화면용 상태와 동작(ViewModel), 업무 로직과 데이터(Model)를 나누어 이 얽힘을 막는 패턴입니다. WPF의 데이터 바인딩과 커맨드가 이 분리를 가능하게 합니다.</p>
+    <table>
+      <tr><th>역할</th><th>책임</th><th>알아도 되는 것</th><th>알면 안 되는 것</th></tr>
+      <tr><td>Model</td><td>데이터, 업무 규칙, 장치/파일/통신 접근</td><td>자기 자신과 하위 서비스</td><td>ViewModel, View, WPF 컨트롤</td></tr>
+      <tr><td>ViewModel</td><td>화면 상태(속성)와 사용자 동작(커맨드), Model 호출과 변환</td><td>Model</td><td>View(컨트롤, 창, MessageBox 직접 호출)</td></tr>
+      <tr><td>View</td><td>XAML 레이아웃, 스타일, 바인딩 선언</td><td>ViewModel의 속성 이름(바인딩 경로)</td><td>업무 로직</td></tr>
+    </table>
+<pre><code>사용자 클릭 ──▶ View ──(Command 바인딩)──▶ ViewModel ──▶ Model
+                 ▲                           │              │
+                 └──(속성 변경 알림)──────────┘◀──(결과)─────┘</code></pre>
+    <p>핵심 이점은 세 가지입니다.</p>
+    <ul>
+      <li><b>테스트</b>: ViewModel은 창 없이 생성할 수 있어 단위 테스트가 가능합니다. 장비가 없어도 Mock 장치를 주입해 상태 전이를 검증합니다.</li>
+      <li><b>교체</b>: 같은 ViewModel에 다른 화면(운전자용/엔지니어용)을 붙일 수 있습니다.</li>
+      <li><b>분업</b>: 화면 디자인과 로직 구현을 독립적으로 진행할 수 있습니다.</li>
+    </ul>
+    <p class="note">MVVM이 정답은 아닙니다. 화면이 두세 개뿐인 작은 도구라면 code-behind가 더 단순할 수 있습니다. 규모, 테스트 필요, 화면 교체 가능성을 보고 선택합니다.</p>
+  </section>
+
+  <section class="entry" id="binding">
+    <h2>데이터 바인딩 기본</h2>
+    <div class="sig">&lt;TextBlock Text="{Binding Temperature}" /&gt;   // DataContext의 Temperature 속성에 연결</div>
+    <p>바인딩은 대상(Target, 컨트롤의 의존 속성)과 원본(Source, 보통 DataContext의 속성)을 연결해 한쪽이 바뀌면 다른 쪽에 자동으로 반영하는 장치입니다. 원본을 따로 지정하지 않으면 요소의 <code>DataContext</code>가 원본이 되고, 이 값은 자식 요소로 상속됩니다.</p>
+<pre><code>&lt;Window x:Class="Demo.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Demo.ViewModels"&gt;
+    &lt;Window.DataContext&gt;
+        &lt;vm:MainViewModel /&gt;
+    &lt;/Window.DataContext&gt;
+
+    &lt;StackPanel Margin="12"&gt;
+        &lt;TextBlock Text="{Binding Title}" FontSize="20" /&gt;
+        &lt;TextBlock Text="{Binding Temperature, StringFormat={}{0:F1} ℃}" /&gt;
+        &lt;TextBox   Text="{Binding Setpoint, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" /&gt;
+    &lt;/StackPanel&gt;
+&lt;/Window&gt;</code></pre>
+    <p><b>Mode</b>는 데이터가 흐르는 방향입니다.</p>
+    <table>
+      <tr><th>Mode</th><th>방향</th><th>쓰임</th></tr>
+      <tr><td>OneWay</td><td>원본 → 대상</td><td>값 표시(온도, 상태). 대부분의 읽기 전용 바인딩</td></tr>
+      <tr><td>TwoWay</td><td>원본 ⇄ 대상</td><td>입력 컨트롤(TextBox, CheckBox, Slider)</td></tr>
+      <tr><td>OneTime</td><td>원본 → 대상, 최초 1회</td><td>바뀌지 않는 값. 변경 감시 비용이 없음</td></tr>
+      <tr><td>OneWayToSource</td><td>대상 → 원본</td><td>드물게 사용. 컨트롤 값을 ViewModel로 밀어 넣을 때</td></tr>
+    </table>
+    <p><b>UpdateSourceTrigger</b>는 TwoWay에서 대상의 변경을 언제 원본에 반영할지 정합니다. TextBox의 기본값은 <code>LostFocus</code>라서 입력 중에는 반영되지 않습니다. 입력 즉시 반영하려면 <code>PropertyChanged</code>를 지정합니다.</p>
+    <p>자주 쓰는 바인딩 옵션입니다.</p>
+    <table>
+      <tr><th>옵션</th><th>설명</th><th>예</th></tr>
+      <tr><td>Path</td><td>원본 속성 경로(기본 인자)</td><td>{Binding Path=Zone.Temp}</td></tr>
+      <tr><td>StringFormat</td><td>표시 형식</td><td>{Binding Value, StringFormat=N1}</td></tr>
+      <tr><td>FallbackValue</td><td>바인딩 실패 시 표시값</td><td>{Binding Name, FallbackValue=-}</td></tr>
+      <tr><td>TargetNullValue</td><td>원본이 null일 때 표시값</td><td>{Binding Recipe, TargetNullValue=(없음)}</td></tr>
+      <tr><td>ElementName</td><td>다른 컨트롤을 원본으로 지정</td><td>{Binding Value, ElementName=slider1}</td></tr>
+      <tr><td>RelativeSource</td><td>상대 위치(조상, 자기 자신)를 원본으로 지정</td><td>{Binding DataContext.X, RelativeSource={RelativeSource AncestorType=Window}}</td></tr>
+    </table>
+    <p class="warn">바인딩 오류는 예외를 던지지 않고 조용히 실패합니다. 화면에 값이 안 나오면 Visual Studio 출력(Output) 창의 <code>System.Windows.Data Error</code> 메시지를 먼저 확인합니다. 속성 이름 오타, public이 아닌 멤버, 필드(속성이 아님)가 가장 흔한 원인입니다.</p>
+  </section>
+
+  <section class="entry" id="inpc">
+    <h2>INotifyPropertyChanged</h2>
+    <div class="sig">PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));</div>
+    <p>ViewModel의 속성 값이 바뀌었을 때 View가 알아채게 하려면 <code>INotifyPropertyChanged</code>를 구현하고 속성이 바뀔 때마다 <code>PropertyChanged</code> 이벤트를 발생시켜야 합니다. 이 알림이 없으면 값은 바뀌어도 화면은 그대로입니다. 매 속성마다 반복되는 코드는 기반 클래스로 묶습니다.</p>
+<pre><code>public abstract class ViewModelBase : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler PropertyChanged;
+
+    protected void OnPropertyChanged([CallerMemberName] string name = null)
+        =&gt; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
+    // 값이 실제로 바뀐 경우에만 알림. 바뀌었으면 true.
+    protected bool SetProperty&lt;T&gt;(ref T field, T value,
+                                  [CallerMemberName] string name = null)
+    {
+        if (EqualityComparer&lt;T&gt;.Default.Equals(field, value)) return false;
+        field = value;
+        OnPropertyChanged(name);
+        return true;
+    }
+}
+
+public class ZoneViewModel : ViewModelBase
+{
+    private double _temperature;
+    public double Temperature
+    {
+        get =&gt; _temperature;
+        set
+        {
+            if (SetProperty(ref _temperature, value))
+                OnPropertyChanged(nameof(IsOverTemp));   // 파생 속성도 함께 알림
+        }
+    }
+
+    public bool IsOverTemp =&gt; Temperature &gt; 900.0;
+}</code></pre>
+    <ul>
+      <li><code>[CallerMemberName]</code>은 호출한 속성 이름을 컴파일러가 채워 주어 문자열 오타를 막습니다.</li>
+      <li>값이 같으면 알림을 생략해 불필요한 갱신과 무한 루프를 막습니다.</li>
+      <li>다른 속성에 의존하는 계산 속성(<code>IsOverTemp</code>)은 원인 속성이 바뀔 때 직접 알려야 합니다.</li>
+      <li><code>OnPropertyChanged(string.Empty)</code>는 모든 속성이 바뀌었다는 뜻입니다.</li>
+      <li>속성이 아니라 <b>필드</b>는 바인딩할 수 없습니다. 반드시 public 속성이어야 합니다.</li>
+    </ul>
+  </section>
+
+  <section class="entry" id="command">
+    <h2>ICommand와 RelayCommand</h2>
+    <div class="sig">Command="{Binding StartCommand}"   // 클릭 이벤트 핸들러 대신 ViewModel의 커맨드에 연결</div>
+    <p>버튼 클릭을 code-behind 이벤트 핸들러로 처리하면 로직이 View에 남습니다. WPF의 <code>ICommand</code>는 "실행할 동작"과 "지금 실행 가능한가"를 하나의 객체로 표현해 ViewModel이 노출할 수 있게 합니다.</p>
+<pre><code>public interface ICommand
+{
+    event EventHandler CanExecuteChanged;
+    bool CanExecute(object parameter);
+    void Execute(object parameter);
+}</code></pre>
+    <p>매번 ICommand 클래스를 만들 수 없으니 델리게이트를 받는 범용 구현(RelayCommand)을 둡니다.</p>
+<pre><code>public class RelayCommand : ICommand
+{
+    private readonly Action&lt;object&gt; _execute;
+    private readonly Predicate&lt;object&gt; _canExecute;
+
+    public RelayCommand(Action&lt;object&gt; execute, Predicate&lt;object&gt; canExecute = null)
+    {
+        _execute = execute ?? throw new ArgumentNullException(nameof(execute));
+        _canExecute = canExecute;
+    }
+
+    public bool CanExecute(object parameter) =&gt; _canExecute == null || _canExecute(parameter);
+    public void Execute(object parameter) =&gt; _execute(parameter);
+
+    // WPF가 입력/포커스 변화 때마다 CanExecute를 다시 물어보게 연결
+    public event EventHandler CanExecuteChanged
+    {
+        add    { CommandManager.RequerySuggested += value; }
+        remove { CommandManager.RequerySuggested -= value; }
+    }
+
+    public void RaiseCanExecuteChanged() =&gt; CommandManager.InvalidateRequerySuggested();
+}</code></pre>
+    <p>ViewModel에서는 이렇게 사용합니다. CanExecute가 false이면 버튼이 자동으로 비활성화되므로, 상태에 따라 버튼을 켜고 끄는 코드를 따로 쓰지 않아도 됩니다.</p>
+<pre><code>public class MainViewModel : ViewModelBase
+{
+    private bool _isRunning;
+    public bool IsRunning
+    {
+        get =&gt; _isRunning;
+        private set
+        {
+            if (SetProperty(ref _isRunning, value))
+                CommandManager.InvalidateRequerySuggested();   // 버튼 상태 재평가
+        }
+    }
+
+    public ICommand StartCommand { get; }
+    public ICommand StopCommand  { get; }
+
+    public MainViewModel()
+    {
+        StartCommand = new RelayCommand(_ =&gt; IsRunning = true,  _ =&gt; !IsRunning);
+        StopCommand  = new RelayCommand(_ =&gt; IsRunning = false, _ =&gt; IsRunning);
+    }
+}</code></pre>
+<pre><code>&lt;Button Content="START" Command="{Binding StartCommand}" /&gt;
+&lt;Button Content="STOP"  Command="{Binding StopCommand}" /&gt;
+&lt;Button Content="삭제"  Command="{Binding DeleteCommand}"
+        CommandParameter="{Binding SelectedItem, ElementName=list}" /&gt;</code></pre>
+    <ul>
+      <li>CanExecute는 자주 호출되므로 가볍게 유지합니다. 무거운 계산이나 I/O를 넣지 않습니다.</li>
+      <li>Win32에서 <code>EnableWindow</code>를 상태별로 호출하던 일을 "상태 → CanExecute"로 선언하는 방식입니다.</li>
+      <li>비동기 작업은 <code>async void</code> 대신 예외를 처리하는 비동기 커맨드(또는 CommunityToolkit.Mvvm의 AsyncRelayCommand)를 사용합니다.</li>
+    </ul>
+    <p class="note">CanExecute로 버튼을 비활성화하는 것은 사용성 장치이지 안전장치가 아닙니다. 장비 인터락은 실행 함수 안쪽(Model/서비스)에서도 반드시 다시 검사해야 합니다.</p>
+  </section>
+
+  <section class="entry" id="collection">
+    <h2>ObservableCollection과 목록 표시</h2>
+    <div class="sig">ObservableCollection&lt;T&gt;   // 항목 추가/삭제를 INotifyCollectionChanged로 알려 주는 컬렉션</div>
+    <p><code>List&lt;T&gt;</code>에 항목을 추가해도 화면의 목록은 갱신되지 않습니다. 목록 컨트롤은 <code>INotifyCollectionChanged</code>를 구현한 컬렉션의 추가/삭제/이동 알림을 받아 갱신하며, 표준 구현이 <code>ObservableCollection&lt;T&gt;</code>입니다. 단, 컬렉션이 알리는 것은 항목의 개수 변화뿐입니다. 항목 안의 속성이 바뀌면 그 항목이 INotifyPropertyChanged를 구현해야 화면이 갱신됩니다.</p>
+<pre><code>public class AlarmListViewModel : ViewModelBase
+{
+    public ObservableCollection&lt;AlarmItem&gt; Alarms { get; } = new ObservableCollection&lt;AlarmItem&gt;();
+
+    private AlarmItem _selected;
+    public AlarmItem Selected
+    {
+        get =&gt; _selected;
+        set =&gt; SetProperty(ref _selected, value);
+    }
+
+    public void Add(AlarmItem item)
+    {
+        Alarms.Insert(0, item);                       // 최신을 위로
+        while (Alarms.Count &gt; 50) Alarms.RemoveAt(Alarms.Count - 1);   // 최대 개수 유지
+    }
+}</code></pre>
+<pre><code>&lt;ListView ItemsSource="{Binding Alarms}" SelectedItem="{Binding Selected}"&gt;
+    &lt;ListView.View&gt;
+        &lt;GridView&gt;
+            &lt;GridViewColumn Header="Time"    DisplayMemberBinding="{Binding Time, StringFormat=HH:mm:ss}" Width="90" /&gt;
+            &lt;GridViewColumn Header="Code"    DisplayMemberBinding="{Binding Code}" Width="60" /&gt;
+            &lt;GridViewColumn Header="Message" DisplayMemberBinding="{Binding Message}" Width="240" /&gt;
+        &lt;/GridView&gt;
+    &lt;/ListView.View&gt;
+&lt;/ListView&gt;</code></pre>
+    <p>Win32의 ListView에서 <code>LVITEM</code>을 만들어 직접 삽입하던 일을 "컬렉션에 추가하면 화면이 따라온다"로 바꾼 것입니다.</p>
+    <p class="warn">백그라운드 스레드에서 ObservableCollection을 직접 수정하면 예외가 납니다(UI 스레드 소유). 통신 스레드에서 받은 데이터는 <code>Dispatcher.Invoke</code>/<code>BeginInvoke</code>로 UI 스레드에서 추가하거나, 값만 큐에 넣고 UI 타이머가 꺼내 반영합니다. 대량 갱신은 추가마다 알림이 가므로 비용이 큽니다.</p>
+  </section>
+
+  <section class="entry" id="template">
+    <h2>DataTemplate과 값 변환기</h2>
+    <div class="sig">DataTemplate: 데이터 형식 → 화면 모양   |   IValueConverter: 값 형식 변환</div>
+    <p><b>DataTemplate</b>은 데이터 객체를 어떻게 그릴지 정의합니다. 목록 항목, ContentControl의 내용에 적용되며, 데이터 형식(DataType)에 템플릿을 연결하면 형식별로 다른 화면을 자동 선택합니다.</p>
+<pre><code>&lt;ItemsControl ItemsSource="{Binding Zones}"&gt;
+    &lt;ItemsControl.ItemTemplate&gt;
+        &lt;DataTemplate&gt;
+            &lt;StackPanel Orientation="Horizontal" Margin="0,2"&gt;
+                &lt;TextBlock Text="{Binding Name}" Width="70" /&gt;
+                &lt;ProgressBar Value="{Binding Temperature}" Maximum="1200" Width="200" Height="14" /&gt;
+                &lt;TextBlock Text="{Binding Temperature, StringFormat={}{0:F0} ℃}" Margin="8,0" /&gt;
+            &lt;/StackPanel&gt;
+        &lt;/DataTemplate&gt;
+    &lt;/ItemsControl.ItemTemplate&gt;
+&lt;/ItemsControl&gt;</code></pre>
+    <p><b>IValueConverter</b>는 ViewModel의 값을 화면에 맞는 형식으로 바꿉니다(bool → Visibility, 상태 → 색상). 변환 로직이 View 전용(표현)일 때만 사용하고, 업무 의미가 있는 판단은 ViewModel 속성으로 둡니다.</p>
+<pre><code>public class BoolToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        =&gt; (value is bool b &amp;&amp; b) ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        =&gt; throw new NotSupportedException();
+}</code></pre>
+<pre><code>&lt;Window.Resources&gt;
+    &lt;local:BoolToVisibilityConverter x:Key="BoolToVis" /&gt;
+&lt;/Window.Resources&gt;
+
+&lt;Border Visibility="{Binding HasAlarm, Converter={StaticResource BoolToVis}}"&gt;
+    &lt;TextBlock Text="{Binding AlarmMessage}" /&gt;
+&lt;/Border&gt;</code></pre>
+    <p>DataTrigger로 값에 따라 스타일을 바꾸는 방법도 자주 씁니다. 변환기 없이 XAML만으로 표현할 수 있습니다.</p>
+<pre><code>&lt;Style TargetType="TextBlock" x:Key="StateText"&gt;
+    &lt;Setter Property="Foreground" Value="Gray" /&gt;
+    &lt;Style.Triggers&gt;
+        &lt;DataTrigger Binding="{Binding State}" Value="Alarm"&gt;
+            &lt;Setter Property="Foreground" Value="Red" /&gt;
+        &lt;/DataTrigger&gt;
+        &lt;DataTrigger Binding="{Binding State}" Value="Run"&gt;
+            &lt;Setter Property="Foreground" Value="Green" /&gt;
+        &lt;/DataTrigger&gt;
+    &lt;/Style.Triggers&gt;
+&lt;/Style&gt;</code></pre>
+  </section>
+
+  <section class="entry" id="resource">
+    <h2>StaticResource와 DynamicResource</h2>
+    <div class="sig">{StaticResource Key}: 로드 시 1회 조회   |   {DynamicResource Key}: 값이 바뀌면 다시 반영</div>
+    <table>
+      <tr><th>구분</th><th>StaticResource</th><th>DynamicResource</th></tr>
+      <tr><td>조회 시점</td><td>XAML 로드 시 한 번</td><td>사용할 때마다(리소스 변경 추적)</td></tr>
+      <tr><td>리소스 교체 시</td><td>반영 안 됨</td><td>자동 반영</td></tr>
+      <tr><td>정의 위치</td><td>사용보다 앞에 정의되어 있어야 함</td><td>나중에 정의되어도 됨</td></tr>
+      <tr><td>비용</td><td>낮음</td><td>상대적으로 높음</td></tr>
+      <tr><td>대표 용도</td><td>고정 스타일, 변환기</td><td>테마(라이트/다크), 런타임 언어 변경</td></tr>
+    </table>
+    <p>테마 전환은 색상을 <code>ResourceDictionary</code>에 모아 두고, 컨트롤은 DynamicResource로 참조한 뒤, 런타임에 딕셔너리를 교체하는 방식으로 구현합니다.</p>
+<pre><code>&lt;!-- Themes/Dark.xaml 의 일부 --&gt;
+&lt;ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"&gt;
+    &lt;SolidColorBrush x:Key="Brush.Background" Color="#1E1E1E" /&gt;
+    &lt;SolidColorBrush x:Key="Brush.Text"       Color="#EAEAEA" /&gt;
+&lt;/ResourceDictionary&gt;
+
+&lt;!-- 사용 --&gt;
+&lt;Grid Background="{DynamicResource Brush.Background}"&gt;
+    &lt;TextBlock Foreground="{DynamicResource Brush.Text}" Text="HELLO" /&gt;
+&lt;/Grid&gt;</code></pre>
+<pre><code>public static void ApplyTheme(string name)
+{
+    var dict = new ResourceDictionary
+    {
+        Source = new Uri($"pack://application:,,,/Themes/{name}.xaml")
+    };
+    var merged = Application.Current.Resources.MergedDictionaries;
+    merged.Clear();
+    merged.Add(dict);
+}</code></pre>
+    <p class="note">StaticResource로 참조한 브러시는 테마를 바꿔도 갱신되지 않습니다. 테마가 바뀔 수 있는 색은 모두 DynamicResource로 참조해야 합니다. 또 Freezable(브러시 등)이 고정(frozen)되어 있으면 값 수정이 불가하므로 리소스 자체를 교체하는 방식이 안전합니다.</p>
+  </section>
+
+  <section class="entry" id="wiring">
+    <h2>View와 ViewModel 연결, code-behind의 위치</h2>
+    <div class="sig">DataContext = viewModel;   // 연결의 핵심은 DataContext 하나</div>
+    <p>연결 방법은 몇 가지가 있습니다.</p>
+    <table>
+      <tr><th>방법</th><th>예</th><th>특징</th></tr>
+      <tr><td>XAML에서 생성</td><td>&lt;Window.DataContext&gt;&lt;vm:MainViewModel/&gt;&lt;/Window.DataContext&gt;</td><td>간단하지만 매개변수 있는 생성자(의존성 주입)가 어렵다</td></tr>
+      <tr><td>code-behind에서 주입</td><td>DataContext = new MainViewModel(device);</td><td>의존성을 넘기기 쉽다. 가장 흔함</td></tr>
+      <tr><td>진입점에서 조립</td><td>App.OnStartup에서 서비스와 ViewModel을 만들어 창에 주입</td><td>조립 위치가 한 곳(Composition Root)이라 추적이 쉽다</td></tr>
+      <tr><td>DI 컨테이너 / 로케이터</td><td>Microsoft.Extensions.DependencyInjection 등</td><td>규모가 커질 때</td></tr>
+    </table>
+<pre><code>public partial class App : Application
+{
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        IHeaterDevice heater = new SimulatedHeater();     // 실제 장치로 교체 가능
+        var vm = new MainViewModel(heater);
+        new MainWindow { DataContext = vm }.Show();
+    }
+}</code></pre>
+    <p><b>code-behind를 완전히 없애는 것이 목표는 아닙니다.</b> 창 크기 계산, 포커스 이동, 애니메이션 시작 같은 순수하게 화면에 관한 코드는 code-behind에 있어도 됩니다. 기준은 "ViewModel 없이도 의미가 있는 코드인가"입니다. 업무 판단과 상태 변경은 ViewModel 이하로 내립니다.</p>
+    <p>ViewModel이 MessageBox나 파일 대화상자를 직접 호출하면 테스트가 막힙니다. 인터페이스(<code>IDialogService</code>)로 감싸 주입하고, 테스트에서는 가짜 구현을 씁니다.</p>
+  </section>
+
+  <section class="entry" id="threading">
+    <h2>스레드와 UI 갱신</h2>
+    <div class="sig">UI 요소와 그에 바인딩된 컬렉션은 UI 스레드에서만 수정한다</div>
+    <p>장비 SW는 통신, 폴링, 시퀀스가 백그라운드에서 돌고 값이 UI로 올라옵니다. 일반 속성의 PropertyChanged는 바인딩 엔진이 UI 스레드로 마샬링해 주지만, 컬렉션 변경과 컨트롤 직접 접근은 그렇지 않습니다.</p>
+<pre><code>// 백그라운드(통신) 스레드에서 호출되는 콜백
+private void OnSampleReceived(double temp)
+{
+    // 단일 속성 갱신: PropertyChanged는 UI 스레드로 전달된다
+    Temperature = temp;
+
+    // 컬렉션 갱신: UI 스레드에서 수행해야 한다
+    Application.Current.Dispatcher.BeginInvoke(new Action(() =&gt;
+    {
+        History.Add(temp);
+        if (History.Count &gt; 120) History.RemoveAt(0);
+    }));
+}</code></pre>
+    <ul>
+      <li>주기 갱신은 <code>DispatcherTimer</code>(UI 스레드에서 Tick)를 쓰면 마샬링이 필요 없습니다.</li>
+      <li>고속 데이터는 UI 갱신 주기를 제한합니다(예: 100ms에 한 번 최신 값만 반영). 샘플마다 UI를 갱신하면 화면이 멈춥니다.</li>
+      <li><code>Dispatcher.Invoke</code>는 UI 스레드가 응답할 때까지 호출 스레드를 막습니다. 데드락 위험이 있어 가능하면 <code>BeginInvoke</code>(비동기)를 씁니다.</li>
+      <li>UI에서 장비 통신을 직접 기다리지 않습니다. async/await로 호출해 UI 스레드가 막히지 않게 합니다.</li>
+    </ul>
+  </section>
+
+  <section class="entry" id="equipment">
+    <h2>장비 제어 UI에 적용하기</h2>
+    <div class="sig">상태 → ViewModel 속성 → CanExecute / 표시   // 인터락은 Model에서도 검사</div>
+    <p>Win32 HMI에서 익힌 구조(드라이버 / 제어 로직 / UI 분리)를 MVVM으로 옮기면 다음과 같이 대응됩니다.</p>
+    <table>
+      <tr><th>Win32 HMI에서</th><th>WPF MVVM에서</th></tr>
+      <tr><td>EnableWindow(button, 상태)</td><td>Command.CanExecute가 상태를 보고 결정</td></tr>
+      <tr><td>g_ProcessState 전역 변수</td><td>ViewModel의 State 속성(enum) + PropertyChanged</td></tr>
+      <tr><td>InvalidateRect + WM_PAINT</td><td>바인딩이 자동 갱신(필요한 속성만)</td></tr>
+      <tr><td>WM_TIMER 폴링</td><td>DispatcherTimer 또는 장치 이벤트 구독</td></tr>
+      <tr><td>드라이버 함수 직접 호출</td><td>IDevice 인터페이스 + 구현(실장비 / Mock)</td></tr>
+      <tr><td>MessageBox</td><td>IDialogService</td></tr>
+    </table>
+<pre><code>public enum EquipmentState { Init, Idle, Run, Pause, Alarm, Abort }
+
+public interface IHeaterDevice
+{
+    double ReadTemperature();
+    void SetOutput(double percent);
+    void AllOff();                      // 안전 정지: 모든 출력 차단
+}
+
+public class MainViewModel : ViewModelBase
+{
+    private readonly IHeaterDevice _heater;
+
+    private EquipmentState _state = EquipmentState.Idle;
+    public EquipmentState State
+    {
+        get =&gt; _state;
+        private set
+        {
+            if (SetProperty(ref _state, value))
+                CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    public ICommand StartCommand { get; }
+    public ICommand StopCommand  { get; }
+    public ICommand ResetCommand { get; }
+    public ICommand EStopCommand { get; }
+
+    public MainViewModel(IHeaterDevice heater)
+    {
+        _heater = heater ?? throw new ArgumentNullException(nameof(heater));
+
+        StartCommand = new RelayCommand(_ =&gt; Start(),  _ =&gt; State == EquipmentState.Idle || State == EquipmentState.Pause);
+        StopCommand  = new RelayCommand(_ =&gt; Stop(),   _ =&gt; State == EquipmentState.Run);
+        ResetCommand = new RelayCommand(_ =&gt; Reset(),  _ =&gt; State == EquipmentState.Alarm);
+        EStopCommand = new RelayCommand(_ =&gt; EStop());          // 항상 실행 가능
+
+        // Run 중에 레시피 변경, 설정 변경 등을 막는 판단도 State 한 곳에서 한다.
+    }
+
+    private void Start() =&gt; State = EquipmentState.Run;
+    private void Stop()  =&gt; State = EquipmentState.Idle;
+    private void Reset() =&gt; State = EquipmentState.Idle;
+
+    private void EStop()
+    {
+        try   { _heater.AllOff(); }      // 실패해도 상태는 Alarm으로 가야 한다
+        finally { State = EquipmentState.Alarm; }
+    }
+}</code></pre>
+    <ul>
+      <li><b>EStop은 CanExecute를 두지 않습니다.</b> 비상정지는 어떤 상태, 로그인 여부와 무관하게 동작해야 합니다(Fail-Safe).</li>
+      <li>상태 전이 규칙은 한곳(상태 기계)에 모읍니다. 버튼마다 흩어진 if가 늘어나면 놓치는 조합이 생깁니다.</li>
+      <li>장치 호출에는 반드시 타임아웃과 실패 경로가 있어야 합니다. 예외를 삼키지 말고 로그로 남기고 안전한 상태로 전이합니다.</li>
+      <li>인터락(도어, 압력, 알람)은 ViewModel의 CanExecute만 믿지 말고 서비스/Model 계층에서도 다시 검사합니다. UI는 우회될 수 있습니다.</li>
+    </ul>
+    <p><b>Mock으로 테스트하기</b>: ViewModel이 인터페이스에만 의존하므로 실장비 없이 상태 전이를 검증할 수 있습니다.</p>
+<pre><code>public class FakeHeater : IHeaterDevice
+{
+    public bool AllOffCalled { get; private set; }
+    public double ReadTemperature() =&gt; 25.0;
+    public void SetOutput(double percent) { }
+    public void AllOff() =&gt; AllOffCalled = true;
+}
+
+[TestMethod]
+public void EStop_FromRun_TurnsOutputsOff_AndEntersAlarm()
+{
+    var heater = new FakeHeater();
+    var vm = new MainViewModel(heater);
+    vm.StartCommand.Execute(null);
+
+    vm.EStopCommand.Execute(null);
+
+    Assert.IsTrue(heater.AllOffCalled);
+    Assert.AreEqual(EquipmentState.Alarm, vm.State);
+    Assert.IsFalse(vm.StartCommand.CanExecute(null));   // 알람 중에는 시작 불가
+}</code></pre>
+  </section>
+
+  <section class="entry" id="example">
+    <h2>미니 예제: 온도 모니터</h2>
+    <div class="sig">Model(센서) → ViewModel(상태/명령) → View(바인딩) 전체 흐름</div>
+    <p>세 파일을 합치면 동작하는 최소 예제입니다. 센서는 가짜(시뮬레이션) 구현을 사용합니다.</p>
+<pre><code>// Model: ITemperatureSensor.cs
+public interface ITemperatureSensor { double Read(); }
+
+public class SimulatedSensor : ITemperatureSensor
+{
+    private readonly Random _rnd = new Random();
+    private double _t = 25.0;
+    public double Read() { _t += _rnd.NextDouble() * 4 - 1; return _t; }
+}
+
+// ViewModel: MonitorViewModel.cs
+public class MonitorViewModel : ViewModelBase
+{
+    private readonly ITemperatureSensor _sensor;
+    private readonly DispatcherTimer _timer;
+
+    private double _temperature;
+    public double Temperature { get =&gt; _temperature; private set =&gt; SetProperty(ref _temperature, value); }
+
+    private bool _isMonitoring;
+    public bool IsMonitoring { get =&gt; _isMonitoring; private set =&gt; SetProperty(ref _isMonitoring, value); }
+
+    public ObservableCollection&lt;double&gt; History { get; } = new ObservableCollection&lt;double&gt;();
+    public ICommand ToggleCommand { get; }
+
+    public MonitorViewModel(ITemperatureSensor sensor)
+    {
+        _sensor = sensor;
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _timer.Tick += (s, e) =&gt;
+        {
+            Temperature = _sensor.Read();
+            History.Add(Temperature);
+            if (History.Count &gt; 60) History.RemoveAt(0);
+        };
+        ToggleCommand = new RelayCommand(_ =&gt;
+        {
+            IsMonitoring = !IsMonitoring;
+            if (IsMonitoring) _timer.Start(); else _timer.Stop();
+        });
+    }
+}</code></pre>
+<pre><code>&lt;!-- View: MainWindow.xaml 의 내용 --&gt;
+&lt;StackPanel Margin="16"&gt;
+    &lt;TextBlock Text="{Binding Temperature, StringFormat={}{0:F1} ℃}" FontSize="32" /&gt;
+    &lt;Button Content="시작 / 정지" Command="{Binding ToggleCommand}" Margin="0,8" /&gt;
+    &lt;TextBlock Text="{Binding IsMonitoring, StringFormat=모니터링 중: {0}}" /&gt;
+    &lt;ListBox ItemsSource="{Binding History}" Height="160" Margin="0,8" /&gt;
+&lt;/StackPanel&gt;
+
+// App.xaml.cs 에서 조립
+new MainWindow { DataContext = new MonitorViewModel(new SimulatedSensor()) }.Show();</code></pre>
+  </section>
+
+  <section class="entry" id="mistakes">
+    <h2>자주 하는 실수</h2>
+    <table>
+      <tr><th>증상</th><th>원인</th><th>해결</th></tr>
+      <tr><td>값이 바뀌어도 화면이 그대로</td><td>PropertyChanged를 발생시키지 않음, 또는 필드에 바인딩</td><td>SetProperty 사용, public 속성으로</td></tr>
+      <tr><td>바인딩이 아예 안 보임</td><td>DataContext 미설정, 속성 이름 오타</td><td>출력 창의 Data Error 확인</td></tr>
+      <tr><td>목록에 추가해도 안 보임</td><td>List&lt;T&gt; 사용</td><td>ObservableCollection&lt;T&gt;</td></tr>
+      <tr><td>컬렉션 수정 시 예외</td><td>다른 스레드에서 수정</td><td>Dispatcher로 UI 스레드에서 수정</td></tr>
+      <tr><td>버튼이 비활성화에서 안 풀림</td><td>CanExecute 재평가 신호 없음</td><td>RaiseCanExecuteChanged / InvalidateRequerySuggested</td></tr>
+      <tr><td>TextBox 입력이 즉시 반영 안 됨</td><td>기본 UpdateSourceTrigger가 LostFocus</td><td>UpdateSourceTrigger=PropertyChanged</td></tr>
+      <tr><td>테마 변경이 일부만 적용</td><td>StaticResource 참조</td><td>DynamicResource로 변경</td></tr>
+      <tr><td>ViewModel이 MessageBox 호출</td><td>UI 의존성 침투</td><td>IDialogService로 추상화</td></tr>
+      <tr><td>메모리가 늘어남</td><td>이벤트 구독 해제 누락(장치 이벤트 → ViewModel)</td><td>해제 경로 구현(IDisposable)</td></tr>
+    </table>
+  </section>
+
+  <section class="entry" id="libs">
+    <h2>라이브러리와 다음 단계</h2>
+    <p>MVVM 기반 코드(ViewModelBase, RelayCommand)는 직접 한 번 만들어 보면 원리가 잡힙니다. 실무에서는 검증된 라이브러리를 씁니다.</p>
+    <table>
+      <tr><th>라이브러리</th><th>특징</th></tr>
+      <tr><td>CommunityToolkit.Mvvm</td><td>소스 생성기로 <code>[ObservableProperty]</code>, <code>[RelayCommand]</code> 제공. 보일러플레이트 최소화</td></tr>
+      <tr><td>Prism</td><td>모듈, 네비게이션, 영역(Region), DI를 포함한 프레임워크</td></tr>
+      <tr><td>ReactiveUI</td><td>Rx 기반. 반응형 프로그래밍에 익숙할 때</td></tr>
+      <tr><td>MVVM Light</td><td>경량 도구 모음(개발이 정체된 상태라 신규 프로젝트에는 비추천)</td></tr>
+    </table>
+    <p>다음 학습 후보: 의존성 주입(DI), 내비게이션/여러 화면 전환, 유효성 검사(INotifyDataErrorInfo), 로깅, 설정 저장, 사용자 권한에 따른 화면 제어, 설정과 레시피의 안전한 저장(임시 파일에 쓰고 교체).</p>
+    <p class="note">이 페이지는 일반 개념과 직접 작성한 예제 코드로만 구성되어 있습니다. 코드는 학습용이며 실제 장비에 그대로 쓰기 전에는 타임아웃, 예외 처리, 인터락 검증을 추가해야 합니다.</p>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  &copy; 노도연. 학습 정리용 자료입니다.
+</footer>
+</body>
+</html>
