@@ -159,6 +159,46 @@ a.card:hover {
 }
 a.card.todo:hover { transform: none; box-shadow: none; }
 
+body.space-theme {
+  --bg: #07080f; --fg: #e9e6dc; --muted: #9a9cb8; --line: #23263a;
+  --card: #0e1122; --accent: #f0c46a; --code-bg: #12162b; --warn: #ffb259;
+  background-color: #07080f;
+  background-image:
+    radial-gradient(1px 1px at 12% 22%, rgba(255, 255, 255, 0.9), transparent),
+    radial-gradient(1px 1px at 68% 58%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(2px 2px at 42% 84%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1px 1px at 86% 14%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 30% 46%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(ellipse at 80% 0%, rgba(110, 90, 200, 0.18), transparent 60%),
+    linear-gradient(180deg, #07080f 0%, #0b0d1d 100%);
+  background-size: 320px 320px, 420px 420px, 520px 520px, 380px 380px, 460px 460px, 100% 100%, 100% 100%;
+  background-attachment: fixed;
+}
+body.space-theme .site-header {
+  background: rgba(7, 8, 15, 0.82); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+body.space-theme .entry, body.space-theme .card { box-shadow: 0 0 0 1px rgba(240, 196, 106, 0.04); }
+body.space-theme h2 { border-top-color: var(--line); }
+
+.hero { position: relative; }
+.hero-text { position: relative; z-index: 1; }
+.saturn {
+  position: absolute; right: -40px; top: -60px; width: 300px; height: 300px;
+  border-radius: 50%; pointer-events: none; z-index: 0; opacity: 0.55;
+  background: radial-gradient(circle at 36% 34%, #fff0c4, #e3b66c 42%, #8a5a2a 80%, #3d2612 100%);
+  box-shadow: 0 0 80px rgba(240, 196, 106, 0.22);
+}
+.saturn .ring {
+  position: absolute; left: -38%; top: 40%; width: 176%; height: 26%;
+  border: 10px solid rgba(232, 214, 170, 0.5); border-radius: 50%;
+  transform: rotate(-14deg);
+  box-shadow: 0 0 18px rgba(232, 214, 170, 0.15);
+}
+
+@media (max-width: 720px) {
+  .saturn { width: 200px; height: 200px; right: -60px; top: -40px; opacity: 0.35; }
+}
+
 @media (max-width: 600px) {
   .hero { flex-direction: column; text-align: center; }
   .hero-links { justify-content: center; }
